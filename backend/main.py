@@ -438,16 +438,40 @@ extraction_state = {
 }
 
 migration_state = {
+    "run_id": None,
+    "structure_running": False,
     "structure_done": False,
-    "data_done": False,
     "results": None,
-    "data_failed": False
+    "data_running": False,
+    "data_done": False,
+    "data_failed": False,
+    "data_results": []
 }
 
 table_migration_progress = {}
 
-# Global variable to track structure migration progress
-structure_migration_progress = {"percent": 0, "phase": "Initializing"}
+def reset_migration_state(run_id=None):
+    global migration_state
+    global structure_migration_progress
+    global table_migration_progress
+ 
+    if run_id is not None:
+        migration_state["run_id"] = run_id
+ 
+    migration_state["structure_running"] = False
+    migration_state["structure_done"] = False
+    migration_state["results"] = None
+ 
+    migration_state["data_running"] = False
+    migration_state["data_done"] = False
+    migration_state["data_failed"] = False
+    migration_state["data_results"] = []
+ 
+    structure_migration_progress = {"percent": 0, "phase": "Initializing"}
+ 
+    if isinstance(table_migration_progress, dict):
+        table_migration_progress.clear()
+
 
 validation_state = {
     "done": False,
@@ -2095,26 +2119,27 @@ async def run_extraction_task():
         print(f"[EXTRACTION] DDL constraints count: {len(extraction_result.get('ddl_scripts', {}).get('constraints', []))}")
 
         # Use analysis counts if available, otherwise fallback to DDL script counts
+        
         ddl_scripts = extraction_result.get("ddl_scripts", {})
         extraction_summary.update({
-            "user_types": len(analysis_results.get("user_types", [])) or len(ddl_scripts.get("user_types", [])),
-            "sequences": len(analysis_results.get("sequences", [])) or len(ddl_scripts.get("sequences", [])),
-            "tables": len(analysis_results.get("tables", [])) or len(ddl_scripts.get("tables", [])),
-            "indexes": len(analysis_results.get("indexes", [])) or len(ddl_scripts.get("indexes", [])),
-            "views": len(analysis_results.get("views", [])) or len(ddl_scripts.get("views", [])),
-            "materialized_views": len(analysis_results.get("materialized_views", [])) or len(ddl_scripts.get("materialized_views", [])),
-            "triggers": len(analysis_results.get("triggers", [])) or len(ddl_scripts.get("triggers", [])),
-            "procedures": len(analysis_results.get("procedures", [])) or len(ddl_scripts.get("procedures", [])),
-            "functions": len(analysis_results.get("functions", [])) or len(ddl_scripts.get("functions", [])),
-            "constraints": len(analysis_results.get("constraints", [])) or len(ddl_scripts.get("constraints", [])),
-            "grants": len(analysis_results.get("grants", [])) or len(ddl_scripts.get("grants", [])),
+            "user_types": len(ddl_scripts.get("user_types", [])),
+            "sequences": len(ddl_scripts.get("sequences", [])),
+            "tables": len(ddl_scripts.get("tables", [])),
+            "indexes": len(ddl_scripts.get("indexes", [])),
+            "views": len(ddl_scripts.get("views", [])),
+            "materialized_views": len(ddl_scripts.get("materialized_views", [])),
+            "triggers": len(ddl_scripts.get("triggers", [])),
+            "procedures": len(ddl_scripts.get("procedures", [])),
+            "functions": len(ddl_scripts.get("functions", [])),
+            "constraints": len(ddl_scripts.get("constraints", [])),
+            "grants": len(ddl_scripts.get("grants", [])),
             "validation_scripts": len(ddl_scripts.get("validation_scripts", []))
         })
 
         print(f"[EXTRACTION] Final extraction_summary constraints: {extraction_summary.get('constraints')}")
 
         extraction_result["extraction_summary"] = extraction_summary
-        extraction_result["object_count"] = sum(extraction_summary.values())
+        extraction_result["object_count"] = extraction_summary.get("tables", 0)
 
         # Final progress (85-100%)
         extraction_state["percent"] = 95
@@ -2389,7 +2414,7 @@ async def export_extraction_pdf():
 # Global flag to track structure migration running state
 migration_state["structure_running"] = False
 
-async def run_structure_migration_task():
+async def reset_migration_state():
     """
     Background task for structure migration.
     Runs AI translation in parallel and then creates objects in target database.
@@ -2897,11 +2922,30 @@ async def migrate_structure(request: Request):
     This prevents "Failed to fetch" errors due to long-running AI translations.
     """
     try:
+        session = await SessionModel.get_session()
+        if not session:
+            return {"ok": False, "message": "No active session. Please run Analyze/Extract first."}
+ 
+        current_run_id = session.get("run_id")
+        current_tables = tuple(sorted(session.get("selected_tables", []) or []))
+ 
+        # ✅ reset cache if run_id OR selected tables changed
+        if migration_state.get("run_id") != current_run_id or migration_state.get("selected_tables") != current_tables:
+            reset_structure_migration_cache(current_run_id, current_tables)
+ 
         if migration_state.get("structure_running"):
             return {"ok": False, "message": "Structure migration already running"}
-
+ 
+        if not extraction_state.get("done") or not extraction_state.get("results"):
+            return {"ok": False, "message": "Please run extraction first before migrating structure"}
+ 
+ 
         # Check if structure was already completed (backend restart recovery)
-        if migration_state.get("structure_done") and migration_state.get("results"):
+        if (
+            migration_state.get("structure_done")
+            and migration_state.get("results")
+            and not request.headers.get("x-force-refresh")
+        ):
             return {"ok": True, "message": "Structure migration already completed", "data": migration_state["results"]}
         
         # Reset state for fresh run
@@ -2930,7 +2974,7 @@ async def migrate_structure(request: Request):
             _log_event("MIGRATION", "Structure migration requested", run_id=run_id, session_id=session_id)
         except Exception:
             pass
-        asyncio.create_task(run_structure_migration_task())
+        asyncio.create_task(reset_migration_state())
         return {"ok": True, "message": "Structure migration started"}
     except Exception as e:
         migration_state["structure_running"] = False
@@ -3446,10 +3490,33 @@ async def rename_columns():
 # Global variable to track structure migration progress
 structure_migration_progress = {"percent": 0, "phase": "Initializing"}
 
+def reset_structure_migration_cache(run_id, selected_tables):
+    global migration_state, structure_migration_progress
+ 
+    migration_state["run_id"] = run_id
+    migration_state["selected_tables"] = selected_tables
+ 
+    migration_state["structure_running"] = False
+    migration_state["structure_done"] = False
+    migration_state["results"] = None
+ 
+    structure_migration_progress = {
+        "percent": 0,
+        "phase": "Initializing"
+    }
+ 
+
 @app.get("/api/migrate/structure-status")
 async def get_structure_migration_status():
     """Get the status of the structure migration, including results when complete"""
     try:
+        session = await SessionModel.get_session()
+        current_run_id = session.get("run_id")
+        current_tables = tuple(sorted(session.get("selected_tables", []) or []))
+ 
+        if migration_state.get("run_id") != current_run_id or migration_state.get("selected_tables") != current_tables:
+            reset_structure_migration_cache(current_run_id, current_tables)
+        
         # Check if structure migration is done - return results for auto-display
         if migration_state.get("structure_done"):
             return {
@@ -3490,7 +3557,8 @@ async def get_structure_migration_status():
                 }
             return {
                 "status": "not_started",
-                "message": "Structure migration not started"
+                "message": "Structure migration not started - click Start Target Migration",
+                "progress": structure_migration_progress
             }
     except Exception as e:
         return {

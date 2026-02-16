@@ -18,11 +18,10 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
   const [activeTab, setActiveTab] = useState('overview')
   const [hasReportedCompletion, setHasReportedCompletion] = useState(false)
   const [activeDdl, setActiveDdl] = useState<{ title: string; ddl: string; cacheKey: string } | null>(null)
-  const [targetDdlCache, setTargetDdlCache] = useState<Record<string, { ddl: string; loading: boolean; error?: string }>>({})
+  const [targetDdlCache, setTargetDdlCache] = useState<Record<string, { ddl: string; loading: boolean; error?: string; executed?: boolean; execution_error?: string }>>({})
   const [sessionInfo, setSessionInfo] = useState<{ sourceType?: string; targetType?: string } | null>(null)
   // New UI flag – when true we ask the backend to execute the translated DDL in the target DB.
   const [runInTarget, setRunInTarget] = useState<boolean>(false)
-  const [datatypeRows, setDatatypeRows] = useState<any[]>([])
   const [datatypeOverrides, setDatatypeOverrides] = useState<Record<string, string>>({})
   const [datatypeLoading, setDatatypeLoading] = useState(false)
   const [datatypeError, setDatatypeError] = useState<string | null>(null)
@@ -169,7 +168,6 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
       const res = await fetch('/api/datatype/mappings')
       const data = await parseJsonResponse(res)
       if (data.ok) {
-        setDatatypeRows(data.rows || [])
         setDatatypeOverrides(data.overrides || {})
         setDatatypeError(null)
       } else {
