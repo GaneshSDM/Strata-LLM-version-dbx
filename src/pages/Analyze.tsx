@@ -52,7 +52,15 @@ type DatabaseDetails = {
     default: string | null
     collation: string | null
   }>
-  views: any[]
+  views: Array<{ schema: string; name: string; type?: string }>
+  procedures: Array<{ schema: string; name: string; type?: string }>
+  functions: Array<{ schema: string; name: string; type?: string }>
+  triggers: Array<{ schema: string; name: string; table?: string; type?: string }>
+  sequences: Array<{ schema: string; name: string; type?: string }>
+  user_types: Array<{ schema: string; name: string; type?: string }>
+  indexes: Array<{ schema: string; name: string; table?: string; type?: string }>
+  materialized_views: Array<{ schema: string; name: string; type?: string }>
+  constraints: Array<{ schema: string; name: string; table?: string; type?: string }>
   storage_info?: {
     database_size: {
       total_size?: number
@@ -72,6 +80,11 @@ type DatabaseDetails = {
       index_size?: number
     }>
   }
+  data_profiles?: Array<{
+    schema: string
+    table: string
+    row_count?: number
+  }>
   driver_unavailable?: boolean
 }
 
@@ -113,7 +126,45 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
   const [selectedColumns, setSelectedColumns] = useState<Record<string, Record<string, boolean>>>({});
   const selectedColumnsPersistTimer = useRef<number | null>(null);
   const selectedColumnsEndpointAvailable = useRef(true);
-    
+  
+  // Add state for selected views (similar to tables)
+  const [selectedViews, setSelectedViews] = useState<Record<string, boolean>>({})
+  const [expandedViews, setExpandedViews] = useState<Record<string, boolean>>({})
+  const [selectedViewColumns, setSelectedViewColumns] = useState<Record<string, Record<string, boolean>>>({})
+  
+  // Add state for selected materialized views
+  const [selectedMatViews, setSelectedMatViews] = useState<Record<string, boolean>>({})
+  const [expandedMatViews, setExpandedMatViews] = useState<Record<string, boolean>>({})
+  const [selectedMatViewColumns, setSelectedMatViewColumns] = useState<Record<string, Record<string, boolean>>>({})
+  
+  // Add state for selected procedures
+  const [selectedProcedures, setSelectedProcedures] = useState<Record<string, boolean>>({})
+  const [expandedProcedures, setExpandedProcedures] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected functions
+  const [selectedFunctions, setSelectedFunctions] = useState<Record<string, boolean>>({})
+  const [expandedFunctions, setExpandedFunctions] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected triggers
+  const [selectedTriggers, setSelectedTriggers] = useState<Record<string, boolean>>({})
+  const [expandedTriggers, setExpandedTriggers] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected sequences
+  const [selectedSequences, setSelectedSequences] = useState<Record<string, boolean>>({})
+  const [expandedSequences, setExpandedSequences] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected user types
+  // const [selectedUserTypes, setSelectedUserTypes] = useState<Record<string, boolean>>({})
+  // const [expandedUserTypes, setExpandedUserTypes] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected indexes
+  // const [selectedIndexes, setSelectedIndexes] = useState<Record<string, boolean>>({})
+  // const [expandedIndexes, setExpandedIndexes] = useState<Record<string, boolean>>({})
+  
+  // Add state for selected constraints
+  // const [selectedConstraints, setSelectedConstraints] = useState<Record<string, boolean>>({})
+  // const [expandedConstraints, setExpandedConstraints] = useState<Record<string, boolean>>({})
+     
   // Add state for column renames
   const [columnRenames, setColumnRenames] = useState<Record<string, Record<string, string>>>({ });
   const columnRenamesPersistTimer = useRef<number | null>(null);
@@ -145,6 +196,23 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
   const [oracleSchemaInput, setOracleSchemaInput] = useState<string>('')
   const [showOracleSchemaDialog, setShowOracleSchemaDialog] = useState<boolean>(false)
   const sourceColumnSignatureRef = useRef<Record<string, string>>({})
+  
+  // State for expandable database object tree (SQL Developer style)
+  const [expandedObjectCategories, setExpandedObjectCategories] = useState<Record<string, boolean>>({})
+  const [selectedDbObjects, setSelectedDbObjects] = useState<Record<string, boolean>>({
+    tables: true,
+    views: true,
+    materialized_views: true,
+    procedures: true,
+    functions: true,
+    triggers: true,
+    sequences: true,
+    user_types: true,
+    indexes: true,
+    grants: true,
+    constraints: true
+  })
+  const selectedDbObjectsPersistTimer = useRef<number | null>(null)
 
   const ANALYZE_RESET_MESSAGE =
     'Source or target configuration changed. Previous analysis and downstream steps have been reset.'
@@ -302,6 +370,44 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
     void fetch('/api/session/clear-column-renames', { method: 'POST' }).catch(() => {});
   }, []);
 
+  // Load selected database objects from session on mount
+  useEffect(() => {
+    const loadSelectedDbObjects = async () => {
+      try {
+        const response = await fetch('/api/session/get-selected-db-objects')
+        if (response.ok) {
+          const data = await response.json()
+          if (data.ok && data.selectedDbObjects && Array.isArray(data.selectedDbObjects) && data.selectedDbObjects.length > 0) {
+            // Convert array to object format
+            const newSelectedDbObjects: Record<string, boolean> = {
+              tables: false,
+              views: false,
+              materialized_views: false,
+              procedures: false,
+              functions: false,
+              triggers: false,
+              sequences: false,
+              user_types: false,
+              indexes: false,
+              grants: false,
+              constraints: false
+            }
+            data.selectedDbObjects.forEach((objType: string) => {
+              if (objType in newSelectedDbObjects) {
+                newSelectedDbObjects[objType] = true
+              }
+            })
+            setSelectedDbObjects(newSelectedDbObjects)
+            console.log('[ANALYZE] Loaded selected_db_objects from session:', data.selectedDbObjects)
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load selected database objects', err)
+      }
+    }
+    loadSelectedDbObjects()
+  }, [])
+
   // Persist column renames only when explicitly set (debounced)
   useEffect(() => {
     if (!sourceId) return;
@@ -333,6 +439,41 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
       }
     };
   }, [columnRenames, sourceId]);
+
+  // Persist selected database objects to the backend whenever the selection changes
+  useEffect(() => {
+    if (!sourceId) return
+
+    const persist = async () => {
+      const selectedObjectTypes = Object.entries(selectedDbObjects)
+        .filter(([_, isSelected]) => isSelected)
+        .map(([objectType]) => objectType)
+      try {
+        await fetch('/api/session/set-selected-db-objects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getSessionHeaders() },
+          body: JSON.stringify({ selectedDbObjects: selectedObjectTypes })
+        })
+      } catch (err) {
+        console.error('Failed to persist selected database objects', err)
+      }
+    }
+
+    if (selectedDbObjectsPersistTimer.current) {
+      clearTimeout(selectedDbObjectsPersistTimer.current)
+      selectedDbObjectsPersistTimer.current = null
+    }
+
+    selectedDbObjectsPersistTimer.current = window.setTimeout(persist, 300)
+
+    return () => {
+      if (selectedDbObjectsPersistTimer.current) {
+        clearTimeout(selectedDbObjectsPersistTimer.current)
+        selectedDbObjectsPersistTimer.current = null
+        persist()
+      }
+    }
+  }, [selectedDbObjects, sourceId])
 
   // Add useEffect hooks to fetch database details when connections are selected
   useEffect(() => {
@@ -1239,9 +1380,6 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
                     <Database size={16} className="text-blue-700" />
                     <span className="font-bold text-blue-900 text-sm">Schema:</span>
                     <span className="font-mono font-bold text-blue-900 text-sm">{schemaLabel}</span>
-                    <span className="text-xs font-semibold text-blue-700 bg-blue-200 px-2 py-0.5 rounded-full">
-                      {tables.length} {tables.length === 1 ? 'table' : 'tables'}
-                    </span>
                   </div>
                   <button
                     onClick={(e) => {
@@ -1296,241 +1434,1171 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
 
                 {expandedSourceSchemas[schema] && (
                   <div className="bg-white">
-                    <table className="w-full text-xs">
-                      <thead className="bg-gray-100 border-b border-gray-300">
-                        <tr>
-                          <th className="p-2 text-left font-bold text-gray-700">Select</th>
-                          <th className="p-2 text-left font-bold text-gray-700">Table Name</th>
-                          <th className="p-2 text-right font-bold text-gray-700">Rows</th>
-                          <th className="p-2 text-left font-bold text-gray-700">Columns</th>
-                          <th className="p-2 text-left font-bold text-gray-700">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {tables.map((table, index) => {
-                          const isExpanded = expandedSourceTables[`${schema}.${table.name}`] || false;
-                          const tableColumns = sourceDetails.columns.filter(col => 
-                            col.table === table.name && col.schema === table.schema
-                          );
-                          const fullTableName = `${schema}.${table.name}`;
-                          const selectedColumnCount = countSelectedColumns(fullTableName, tableColumns)
-                          const columnPercent = tableColumns.length > 0
-                            ? Math.round((selectedColumnCount / tableColumns.length) * 100)
-                            : 0
-                          
-                          return (
-                            <Fragment key={`${schema}-${table.name}-${index}`}>
-                              <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
-                                <td className="p-2">
-                                  <input 
-                                    type="checkbox" 
-                                    className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
-                                    checked={selectedTables[fullTableName] || false}
-                                    onChange={(e) => {
-                                      const checked = e.target.checked
-                                      if (tableColumns.length > 0) {
-                                        setSelectedColumns(prev => {
-                                          const next = { ...prev }
-                                          if (checked) {
-                                            next[fullTableName] = buildColumnSelectionMap(tableColumns, true)
-                                          } else {
-                                            delete next[fullTableName]
-                                          }
-                                          return next
-                                        })
-                                      } else if (!checked) {
-                                        setSelectedColumns(prev => {
-                                          if (!prev[fullTableName]) return prev
-                                          const next = { ...prev }
-                                          delete next[fullTableName]
-                                          return next
-                                        })
-                                      }
-                                      setSelectedTables(prev => {
-                                        const wasSelected = !!prev[fullTableName]
-                                        const next = {
-                                          ...prev,
-                                          [fullTableName]: checked
-                                        }
-
-                                        if (checked && !wasSelected && targetTableRefSet.has(normalizeTargetComparisonRef(schema, table.name))) {
-                                          // Defer showing the prompt until analyze is clicked
-                                          setReplacePrompt(prev => {
-                                            const nextTables = [...prev.tables, fullTableName];
-                                            return { open: false, tables: nextTables };
-                                          });
-                                        }
-
-                                        return next
-                                      })
-                                    }}
-                                  />
-                                </td>
-                                <td className="p-2">
-                                  <span className="font-mono font-semibold text-gray-900">{table.name}</span>
-                                </td>
-                                <td className="p-2 text-right font-semibold text-blue-700">
-                                  {(() => {
-                                    console.log(`Row count for ${table.name}:`, table.row_count, typeof table.row_count)
-                                    return typeof table.row_count === 'number' ? table.row_count.toLocaleString() : (parseInt(table.row_count as string) || 0).toLocaleString()
-                                  })()}
-                                </td>
-                                <td className="p-2">
-                                  {tableColumns.length > 0 ? (
-                                    <div className="min-w-[120px]">
-                                      <div className="flex items-center justify-between text-[10px] text-gray-600 mb-1">
-                                        <span>{selectedColumnCount}/{tableColumns.length} selected</span>
-                                        <span className="font-semibold text-blue-700">{columnPercent}%</span>
-                                      </div>
-                                      <div className="h-1.5 bg-gray-200 rounded-full">
-                                        <div
-                                          className="h-1.5 bg-blue-600 rounded-full transition-all"
-                                          style={{ width: `${columnPercent}%` }}
-                                        />
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <span className="text-xs text-gray-400">—</span>
-                                  )}
-                                </td>
-                                <td className="p-2">
-                                  {tableColumns.length > 0 && (
-                                    <button 
-                                      onClick={() => setExpandedSourceTables(prev => ({
-                                        ...prev,
-                                        [`${schema}.${table.name}`]: !isExpanded
-                                      }))}
-                                      className="text-blue-600 hover:text-blue-800 text-xs font-semibold hover:underline"
-                                    >
-                                      {isExpanded ? 'Hide Columns' : 'Show Columns'}
-                                    </button>
-                                  )}
-                                </td>
-                              </tr>
-                              {isExpanded && tableColumns.length > 0 && (
-                                <tr>
-                                  <td colSpan={5} className="p-0">
-                                    <div className="bg-gray-50 p-3 border-t border-gray-200">
-                                      <div className="flex items-center justify-between mb-2">
-                                        <div className="font-medium text-xs text-gray-700">Columns ({tableColumns.length}):</div>
-                                        <div className="flex items-center gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setSelectedColumns(prev => ({
-                                                ...prev,
-                                                [fullTableName]: buildColumnSelectionMap(tableColumns, true)
-                                              }))
-                                              setSelectedTables(prev => ({ ...prev, [fullTableName]: true }))
-                                            }}
-                                            className="text-[10px] font-semibold text-blue-600 hover:text-blue-800"
-                                          >
-                                            Select All
-                                          </button>
-                                          <span className="text-gray-300 text-xs">|</span>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setSelectedColumns(prev => {
-                                                const next = { ...prev }
-                                                delete next[fullTableName]
-                                                return next
-                                              })
-                                              setSelectedTables(prev => ({ ...prev, [fullTableName]: false }))
-                                            }}
-                                            className="text-[10px] font-semibold text-gray-500 hover:text-gray-700"
-                                          >
-                                            Clear
-                                          </button>
-                                        </div>
-                                      </div>
-                                      <div className="max-h-48 overflow-y-auto">
-                                        <table className="w-full text-xs">
-                                          <thead className="bg-gray-100">
-                                            <tr>
-                                              <th className="p-2 text-left">Select</th>
-                                              <th className="p-2 text-left">Column Name</th>
-                                              <th className="p-2 text-left">Data Type</th>
-                                              <th className="p-2 text-left">Nullable</th>
-                                            </tr>
-                                          </thead>
-                                          <tbody>
-                                            {tableColumns.map((col, colIndex) => (
-                                              <tr key={colIndex} className="border-b border-gray-200">
-                                                <td className="p-2">
-                                                  <input
-                                                    type="checkbox"
-                                                    className="w-3.5 h-3.5 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
-                                                    checked={selectedColumns[fullTableName]?.[col.name] || false}
-                                                    onChange={(e) => {
-                                                      const checked = e.target.checked
-                                                      let hasAny = false
-                                                      setSelectedColumns(prev => {
-                                                        const next = { ...prev }
-                                                        const tableSelection = { ...(next[fullTableName] || {}) }
-                                                        if (checked) {
-                                                          tableSelection[col.name] = true
-                                                        } else {
-                                                          delete tableSelection[col.name]
-                                                        }
-                                                        hasAny = Object.values(tableSelection).some(Boolean)
-                                                        if (hasAny) {
-                                                          next[fullTableName] = tableSelection
-                                                        } else {
-                                                          delete next[fullTableName]
-                                                        }
-                                                        return next
-                                                      })
-                                                      setSelectedTables(prev => ({ ...prev, [fullTableName]: hasAny }))
-                                                    }}
+                    {/* Database Objects Tree - SQL Developer Style */}
+                    {[
+                      { key: 'tables', label: 'Tables', icon: Table, data: tables, isTableSection: true },
+                      { key: 'views', label: 'Views', icon: Eye, data: (sourceDetails?.views || []).filter((v: any) => v.schema === schema) },
+                      { key: 'materialized_views', label: 'Materialized Views', icon: Box, data: (sourceDetails?.materialized_views || []).filter((v: any) => v.schema === schema) },
+                      { key: 'procedures', label: 'Procedures', icon: Code, data: (sourceDetails?.procedures || []).filter((v: any) => v.schema === schema) },
+                      { key: 'functions', label: 'Functions', icon: Zap, data: (sourceDetails?.functions || []).filter((v: any) => v.schema === schema) },
+                      { key: 'triggers', label: 'Triggers', icon: Hash, data: (sourceDetails?.triggers || []).filter((v: any) => v.schema === schema) },
+                      { key: 'sequences', label: 'Sequences', icon: Hash, data: (sourceDetails?.sequences || []).filter((v: any) => v.schema === schema) },
+                      { key: 'user_types', label: 'User Types', icon: Box, data: (sourceDetails?.user_types || []).filter((v: any) => v.schema === schema) },
+                      { key: 'indexes', label: 'Indexes', icon: Hash, data: (sourceDetails?.indexes || []).filter((v: any) => v.schema === schema) },
+                      { key: 'constraints', label: 'Constraints', icon: Lock, data: (sourceDetails?.constraints || []).filter((v: any) => v.schema === schema) }
+                    ].map(({ key, label, icon: Icon, data: objectData, isTableSection }) => (
+                      <div key={key} className="border-b border-gray-100 last:border-b-0">
+                        <div
+                          className="px-3 py-2 cursor-pointer hover:bg-blue-50 transition-all flex items-center justify-between bg-white"
+                          onClick={() => setExpandedObjectCategories(prev => ({
+                            ...prev,
+                            [`${schema}_${key}`]: !prev[`${schema}_${key}`]
+                          }))}
+                        >
+                          <div className="flex items-center gap-2">
+                            {expandedObjectCategories[`${schema}_${key}`] ? 
+                              <ChevronDown size={14} className="text-blue-600" /> : 
+                              <ChevronRight size={14} className="text-gray-400" />
+                            }
+                            <Icon size={14} className="text-gray-400" />
+                            <span className="font-medium text-sm text-gray-600">
+                              {label}
+                            </span>
+                          </div>
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">
+                            {objectData.length} {objectData.length === 1 ? 'object' : 'objects'}
+                          </span>
+                        </div>
+                        
+                        {expandedObjectCategories[`${schema}_${key}`] && objectData.length > 0 && (
+                          <div className="bg-gray-50 border-t border-gray-100">
+                            {isTableSection ? (
+                              /* Tables section with detailed table view */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Table Name</th>
+                                    <th className="p-2 text-right font-bold text-gray-700">Rows</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Columns</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {tables.map((table, index) => {
+                                    const isExpanded = expandedSourceTables[`${schema}.${table.name}`] || false;
+                                    const tableColumns = sourceDetails.columns.filter(col => 
+                                      col.table === table.name && col.schema === table.schema
+                                    );
+                                    const fullTableName = `${schema}.${table.name}`;
+                                    const selectedColumnCount = countSelectedColumns(fullTableName, tableColumns)
+                                    const columnPercent = tableColumns.length > 0
+                                      ? Math.round((selectedColumnCount / tableColumns.length) * 100)
+                                      : 0
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${table.name}-${index}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedTables[fullTableName] || false}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked
+                                                if (tableColumns.length > 0) {
+                                                  setSelectedColumns(prev => {
+                                                    const next = { ...prev }
+                                                    if (checked) {
+                                                      next[fullTableName] = buildColumnSelectionMap(tableColumns, true)
+                                                    } else {
+                                                      delete next[fullTableName]
+                                                    }
+                                                    return next
+                                                  })
+                                                } else if (!checked) {
+                                                  setSelectedColumns(prev => {
+                                                    if (!prev[fullTableName]) return prev
+                                                    const next = { ...prev }
+                                                    delete next[fullTableName]
+                                                    return next
+                                                  })
+                                                }
+                                                setSelectedTables(prev => {
+                                                  const wasSelected = !!prev[fullTableName]
+                                                  const next = {
+                                                    ...prev,
+                                                    [fullTableName]: checked
+                                                  }
+                                                  
+                                                  if (checked && !wasSelected && targetTableRefSet.has(normalizeTargetComparisonRef(schema, table.name))) {
+                                                    setReplacePrompt(prev => ({
+                                                      ...prev,
+                                                      tables: [...prev.tables, fullTableName]
+                                                    }))
+                                                  }
+                                                  
+                                                  return next
+                                                })
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedSourceTables(prev => ({
+                                                  ...prev,
+                                                  [`${schema}.${table.name}`]: !prev[`${schema}.${table.name}`]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{table.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2 text-right text-gray-600">
+                                            {sourceDetails.data_profiles?.find(
+                                              (p: any) => p.table === table.name && p.schema === table.schema
+                                            )?.row_count?.toLocaleString() || '-'}
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <span className="text-gray-600">{tableColumns.length} cols</span>
+                                              {tableColumns.length > 0 && (
+                                                <div className="w-16 h-1.5 bg-gray-200 rounded-full">
+                                                  <div
+                                                    className="h-1.5 bg-blue-600 rounded-full transition-all"
+                                                    style={{ width: `${columnPercent}%` }}
                                                   />
-                                                </td>
-                                                <td className="p-2 font-mono">
-                                                  <div className="flex items-center gap-2">
-                                                    {columnRenames[fullTableName]?.[col.name] ? (
-                                                      <span className="font-mono">
-                                                        <span className="line-through text-gray-500 mr-2">{col.name}</span>
-                                                        <span className="text-green-700 font-semibold">{columnRenames[fullTableName][col.name]}</span>
-                                                      </span>
-                                                    ) : (
-                                                      <span className="font-mono">{col.name}</span>
-                                                    )}
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => setRenameDialog({
-                                                        open: true,
-                                                        tableName: fullTableName,
-                                                        columnName: col.name,
-                                                        newColumnName: columnRenames[fullTableName]?.[col.name] || col.name,
-                                                        error: ''
-                                                      })}
-                                                      className="text-xs bg-blue-100 hover:bg-blue-200 text-blue-800 px-2 py-1 rounded border border-blue-300 transition-colors"
-                                                      title="Rename column"
-                                                    >
-                                                      Rename
-                                                    </button>
+                                                </div>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedSourceTables(prev => ({
+                                                ...prev,
+                                                [`${schema}.${table.name}`]: !prev[`${schema}.${table.name}`]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Columns' : 'Show Columns'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && tableColumns.length > 0 && (
+                                          <tr>
+                                            <td colSpan={5} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                <div className="text-xs font-semibold text-gray-600 mb-2">
+                                                  Columns ({selectedColumnCount}/{tableColumns.length} selected)
+                                                </div>
+                                                <div className="max-h-48 overflow-y-auto border border-gray-200 rounded">
+                                                  <table className="w-full text-xs">
+                                                    <thead className="bg-gray-100 sticky top-0">
+                                                      <tr>
+                                                        <th className="p-2 text-left">Select</th>
+                                                        <th className="p-2 text-left">Column Name</th>
+                                                        <th className="p-2 text-left">Data Type</th>
+                                                        <th className="p-2 text-left">Nullable</th>
+                                                      </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                      {tableColumns.map((col, colIndex) => (
+                                                        <tr key={colIndex} className="border-b border-gray-200">
+                                                          <td className="p-2">
+                                                            <input
+                                                              type="checkbox"
+                                                              className="w-3.5 h-3.5 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                                              checked={selectedColumns[fullTableName]?.[col.name] || false}
+                                                              onChange={(e) => {
+                                                                const checked = e.target.checked
+                                                                let hasAny = false
+                                                                setSelectedColumns(prev => {
+                                                                  const next = { ...prev }
+                                                                  const tableSelection = { ...(next[fullTableName] || {}) }
+                                                                  if (checked) {
+                                                                    tableSelection[col.name] = true
+                                                                  } else {
+                                                                    delete tableSelection[col.name]
+                                                                  }
+                                                                  hasAny = Object.values(tableSelection).some(Boolean)
+                                                                  if (hasAny) {
+                                                                    next[fullTableName] = tableSelection
+                                                                  } else {
+                                                                    delete next[fullTableName]
+                                                                  }
+                                                                  return next
+                                                                })
+                                                                setSelectedTables(prev => ({ ...prev, [fullTableName]: hasAny }))
+                                                              }}
+                                                            />
+                                                          </td>
+                                                          <td className="p-2 font-mono">
+                                                            <div className="flex items-center gap-2">
+                                                              {columnRenames[fullTableName]?.[col.name] ? (
+                                                                <span className="font-mono">
+                                                                  <span className="line-through text-gray-500 mr-2">{col.name}</span>
+                                                                  <span className="text-green-700 font-semibold">{columnRenames[fullTableName][col.name]}</span>
+                                                                </span>
+                                                              ) : (
+                                                                <span className="font-mono">{col.name}</span>
+                                                              )}
+                                                              <button
+                                                                type="button"
+                                                                onClick={() => setRenameDialog({
+                                                                  open: true,
+                                                                  tableName: fullTableName,
+                                                                  columnName: col.name,
+                                                                  newColumnName: columnRenames[fullTableName]?.[col.name] || col.name,
+                                                                  error: ''
+                                                                })}
+                                                                className="text-xs bg-blue-100 hover:bg-blue-200 text-blue-800 px-2 py-1 rounded border border-blue-300 transition-colors"
+                                                                title="Rename column"
+                                                              >
+                                                                Rename
+                                                              </button>
+                                                            </div>
+                                                          </td>
+                                                          <td className="p-2 text-gray-600">{col.type}</td>
+                                                          <td className="p-2">
+                                                            <span className={`px-2 py-0.5 rounded text-xs ${col.nullable ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>
+                                                              {col.nullable ? 'Yes' : 'No'}
+                                                            </span>
+                                                          </td>
+                                                        </tr>
+                                                      ))}
+                                                    </tbody>
+                                                  </table>
+                                                </div>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    )
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'views' ? (
+                              /* Views - detailed table with selection and expandable columns */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">View Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Columns</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullViewName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedViews[fullViewName] || false;
+                                    const viewColumns = item.columns || [];
+                                    const selectedColCount = selectedViewColumns[fullViewName] 
+                                      ? Object.values(selectedViewColumns[fullViewName]).filter(Boolean).length 
+                                      : 0;
+                                    const colPercent = viewColumns.length > 0 
+                                      ? Math.round((selectedColCount / viewColumns.length) * 100) 
+                                      : 0;
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedViews[fullViewName] || false}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                if (viewColumns.length > 0) {
+                                                  setSelectedViewColumns(prev => {
+                                                    const next = { ...prev };
+                                                    if (checked) {
+                                                      next[fullViewName] = viewColumns.reduce((acc: Record<string, boolean>, col: any) => {
+                                                        acc[col.name] = true;
+                                                        return acc;
+                                                      }, {});
+                                                    } else {
+                                                      delete next[fullViewName];
+                                                    }
+                                                    return next;
+                                                  });
+                                                }
+                                                setSelectedViews(prev => ({ ...prev, [fullViewName]: checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedViews(prev => ({
+                                                  ...prev,
+                                                  [fullViewName]: !prev[fullViewName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <span className="text-gray-600">{viewColumns.length} cols</span>
+                                              {viewColumns.length > 0 && (
+                                                <div className="w-16 h-1.5 bg-gray-200 rounded-full">
+                                                  <div
+                                                    className="h-1.5 bg-blue-600 rounded-full transition-all"
+                                                    style={{ width: `${colPercent}%` }}
+                                                  />
+                                                </div>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedViews(prev => ({
+                                                ...prev,
+                                                [fullViewName]: !prev[fullViewName]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Details' : 'Show Details'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && viewColumns.length > 0 && (
+                                          <tr>
+                                            <td colSpan={4} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                <div className="text-xs font-semibold text-gray-600 mb-2">
+                                                  Columns ({selectedColCount}/{viewColumns.length} selected)
+                                                </div>
+                                                <div className="max-h-48 overflow-y-auto border border-gray-200 rounded">
+                                                  <table className="w-full text-xs">
+                                                    <thead className="bg-gray-100 sticky top-0">
+                                                      <tr>
+                                                        <th className="p-2 text-left">Select</th>
+                                                        <th className="p-2 text-left">Column Name</th>
+                                                        <th className="p-2 text-left">Data Type</th>
+                                                        <th className="p-2 text-left">Nullable</th>
+                                                      </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                      {viewColumns.map((col: any, ci: number) => (
+                                                        <tr key={ci} className="border-b border-gray-200">
+                                                          <td className="p-2">
+                                                            <input
+                                                              type="checkbox"
+                                                              className="w-3.5 h-3.5 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                                              checked={selectedViewColumns[fullViewName]?.[col.name] || false}
+                                                              onChange={(e) => {
+                                                                const checked = e.target.checked;
+                                                                setSelectedViewColumns(prev => {
+                                                                  const next = { ...prev };
+                                                                  const viewSel = { ...(next[fullViewName] || {}) };
+                                                                  if (checked) {
+                                                                    viewSel[col.name] = true;
+                                                                  } else {
+                                                                    delete viewSel[col.name];
+                                                                  }
+                                                                  if (Object.values(viewSel).some(Boolean)) {
+                                                                    next[fullViewName] = viewSel;
+                                                                  } else {
+                                                                    delete next[fullViewName];
+                                                                  }
+                                                                  return next;
+                                                                });
+                                                                setSelectedViews(prev => ({ 
+                                                                  ...prev, 
+                                                                  [fullViewName]: Object.values(selectedViewColumns[fullViewName] || {}).some(Boolean) || checked 
+                                                                }));
+                                                              }}
+                                                            />
+                                                          </td>
+                                                          <td className="p-2 font-mono">{col.name.toLowerCase()}</td>
+                                                          <td className="p-2 text-gray-600">{col.type}</td>
+                                                          <td className="p-2">
+                                                            <span className={`px-2 py-0.5 rounded text-xs ${col.nullable ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>
+                                                              {col.nullable ? 'Yes' : 'No'}
+                                                            </span>
+                                                          </td>
+                                                        </tr>
+                                                      ))}
+                                                    </tbody>
+                                                  </table>
+                                                </div>
+                                                {item.text && (
+                                                  <div className="mt-3">
+                                                    <div className="text-xs font-semibold text-gray-600 mb-1">View Definition:</div>
+                                                    <pre className="text-[10px] bg-gray-100 p-2 rounded max-h-32 overflow-auto whitespace-pre-wrap">
+                                                      {item.text}
+                                                    </pre>
                                                   </div>
-                                                </td>
-                                                <td className="p-2 text-gray-600">{col.type}</td>
-                                                <td className="p-2">
-                                                  <span className={`px-2 py-0.5 rounded text-xs ${col.nullable ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>
-                                                    {col.nullable ? 'Yes' : 'No'}
-                                                  </span>
-                                                </td>
-                                              </tr>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'materialized_views' ? (
+                              /* Materialized Views - with selection and expandable columns */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Columns</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullMvName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedMatViews[fullMvName] || false;
+                                    const mvColumns = item.columns || [];
+                                    const selectedColCount = selectedMatViewColumns[fullMvName] 
+                                      ? Object.values(selectedMatViewColumns[fullMvName]).filter(Boolean).length 
+                                      : 0;
+                                    const colPercent = mvColumns.length > 0 
+                                      ? Math.round((selectedColCount / mvColumns.length) * 100) 
+                                      : 0;
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedMatViews[fullMvName] || false}
+                                              onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                if (mvColumns.length > 0) {
+                                                  setSelectedMatViewColumns(prev => {
+                                                    const next = { ...prev };
+                                                    if (checked) {
+                                                      next[fullMvName] = mvColumns.reduce((acc: Record<string, boolean>, col: any) => {
+                                                        acc[col.name] = true;
+                                                        return acc;
+                                                      }, {});
+                                                    } else {
+                                                      delete next[fullMvName];
+                                                    }
+                                                    return next;
+                                                  });
+                                                }
+                                                setSelectedMatViews(prev => ({ ...prev, [fullMvName]: checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedMatViews(prev => ({
+                                                  ...prev,
+                                                  [fullMvName]: !prev[fullMvName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <span className="text-gray-600">{mvColumns.length} cols</span>
+                                              {mvColumns.length > 0 && (
+                                                <div className="w-16 h-1.5 bg-gray-200 rounded-full">
+                                                  <div
+                                                    className="h-1.5 bg-blue-600 rounded-full transition-all"
+                                                    style={{ width: `${colPercent}%` }}
+                                                  />
+                                                </div>
+                                              )}
+                                            </div>
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedMatViews(prev => ({
+                                                ...prev,
+                                                [fullMvName]: !prev[fullMvName]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Details' : 'Show Details'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && (
+                                          <tr>
+                                            <td colSpan={4} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                {mvColumns.length > 0 && (
+                                                  <>
+                                                    <div className="text-xs font-semibold text-gray-600 mb-2">
+                                                      Columns ({selectedColCount}/{mvColumns.length} selected)
+                                                    </div>
+                                                    <div className="max-h-48 overflow-y-auto border border-gray-200 rounded mb-3">
+                                                      <table className="w-full text-xs">
+                                                        <thead className="bg-gray-100 sticky top-0">
+                                                          <tr>
+                                                            <th className="p-2 text-left">Select</th>
+                                                            <th className="p-2 text-left">Column Name</th>
+                                                            <th className="p-2 text-left">Data Type</th>
+                                                          </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                          {mvColumns.map((col: any, ci: number) => (
+                                                            <tr key={ci} className="border-b border-gray-200">
+                                                              <td className="p-2">
+                                                                <input
+                                                                  type="checkbox"
+                                                                  className="w-3.5 h-3.5 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                                                  checked={selectedMatViewColumns[fullMvName]?.[col.name] || false}
+                                                                  onChange={(e) => {
+                                                                    const checked = e.target.checked;
+                                                                    setSelectedMatViewColumns(prev => {
+                                                                      const next = { ...prev };
+                                                                      const mvSel = { ...(next[fullMvName] || {}) };
+                                                                      if (checked) {
+                                                                        mvSel[col.name] = true;
+                                                                      } else {
+                                                                        delete mvSel[col.name];
+                                                                      }
+                                                                      if (Object.values(mvSel).some(Boolean)) {
+                                                                        next[fullMvName] = mvSel;
+                                                                      } else {
+                                                                        delete next[fullMvName];
+                                                                      }
+                                                                      return next;
+                                                                    });
+                                                                  }}
+                                                                />
+                                                              </td>
+                                                              <td className="p-2 font-mono">{col.name.toLowerCase()}</td>
+                                                              <td className="p-2 text-gray-600">{col.type}</td>
+                                                            </tr>
+                                                          ))}
+                                                        </tbody>
+                                                      </table>
+                                                    </div>
+                                                  </>
+                                                )}
+                                                {item.query && (
+                                                  <div>
+                                                    <div className="text-xs font-semibold text-gray-600 mb-1">Query Definition:</div>
+                                                    <pre className="text-[10px] bg-gray-100 p-2 rounded max-h-32 overflow-auto whitespace-pre-wrap">
+                                                      {item.query}
+                                                    </pre>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'procedures' ? (
+                              /* Procedures - with selection and expandable details */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Procedure Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Parameters</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullProcName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedProcedures[fullProcName] || false;
+                                    const procParams = item.parameters || [];
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedProcedures[fullProcName] || false}
+                                              onChange={(e) => {
+                                                setSelectedProcedures(prev => ({ ...prev, [fullProcName]: e.target.checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedProcedures(prev => ({
+                                                  ...prev,
+                                                  [fullProcName]: !prev[fullProcName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2 text-gray-600">
+                                            {procParams.length > 0 ? `${procParams.length} params` : 'No params'}
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedProcedures(prev => ({
+                                                ...prev,
+                                                [fullProcName]: !prev[fullProcName]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Details' : 'Show Details'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && (
+                                          <tr>
+                                            <td colSpan={4} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                {procParams.length > 0 && (
+                                                  <div className="mb-3">
+                                                    <div className="text-xs font-semibold text-gray-600 mb-2">Parameters:</div>
+                                                    <div className="max-h-32 overflow-y-auto border border-gray-200 rounded">
+                                                      <table className="w-full text-xs">
+                                                        <thead className="bg-gray-100 sticky top-0">
+                                                          <tr>
+                                                            <th className="p-2 text-left">Name</th>
+                                                            <th className="p-2 text-left">Type</th>
+                                                            <th className="p-2 text-left">In/Out</th>
+                                                          </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                          {procParams.map((param: any, pi: number) => (
+                                                            <tr key={pi} className="border-b border-gray-200">
+                                                              <td className="p-2 font-mono">{param.name.toLowerCase()}</td>
+                                                              <td className="p-2 text-gray-600">{param.type}</td>
+                                                              <td className="p-2">
+                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                                                  param.in_out === 'IN' ? 'bg-blue-100 text-blue-700' :
+                                                                  param.in_out === 'OUT' ? 'bg-green-100 text-green-700' :
+                                                                  'bg-purple-100 text-purple-700'
+                                                                }`}>
+                                                                  {param.in_out}
+                                                                </span>
+                                                              </td>
+                                                            </tr>
+                                                          ))}
+                                                        </tbody>
+                                                      </table>
+                                                    </div>
+                                                  </div>
+                                                )}
+                                                {item.source && (
+                                                  <div>
+                                                    <div className="text-xs font-semibold text-gray-600 mb-1">Source Code:</div>
+                                                    <pre className="text-[10px] bg-gray-100 p-2 rounded max-h-48 overflow-auto whitespace-pre-wrap">
+                                                      {item.source}
+                                                    </pre>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'functions' ? (
+                              /* Functions - with selection and expandable details */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Function Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Parameters</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Return Type</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullFuncName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedFunctions[fullFuncName] || false;
+                                    const funcParams = item.parameters || [];
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedFunctions[fullFuncName] || false}
+                                              onChange={(e) => {
+                                                setSelectedFunctions(prev => ({ ...prev, [fullFuncName]: e.target.checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedFunctions(prev => ({
+                                                  ...prev,
+                                                  [fullFuncName]: !prev[fullFuncName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2 text-gray-600">
+                                            {funcParams.length > 0 ? `${funcParams.length} params` : 'No params'}
+                                          </td>
+                                          <td className="p-2">
+                                            <span className="px-1.5 py-0.5 bg-green-50 rounded text-[10px] text-green-700">
+                                              {item.return_type || 'N/A'}
+                                            </span>
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedFunctions(prev => ({
+                                                ...prev,
+                                                [fullFuncName]: !prev[fullFuncName]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Details' : 'Show Details'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && (
+                                          <tr>
+                                            <td colSpan={5} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                {funcParams.length > 0 && (
+                                                  <div className="mb-3">
+                                                    <div className="text-xs font-semibold text-gray-600 mb-2">Parameters:</div>
+                                                    <div className="max-h-32 overflow-y-auto border border-gray-200 rounded">
+                                                      <table className="w-full text-xs">
+                                                        <thead className="bg-gray-100 sticky top-0">
+                                                          <tr>
+                                                            <th className="p-2 text-left">Name</th>
+                                                            <th className="p-2 text-left">Type</th>
+                                                            <th className="p-2 text-left">In/Out</th>
+                                                          </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                          {funcParams.map((param: any, pi: number) => (
+                                                            <tr key={pi} className="border-b border-gray-200">
+                                                              <td className="p-2 font-mono">{param.name.toLowerCase()}</td>
+                                                              <td className="p-2 text-gray-600">{param.type}</td>
+                                                              <td className="p-2">
+                                                                <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                                                  param.in_out === 'IN' ? 'bg-blue-100 text-blue-700' :
+                                                                  param.in_out === 'OUT' ? 'bg-green-100 text-green-700' :
+                                                                  'bg-purple-100 text-purple-700'
+                                                                }`}>
+                                                                  {param.in_out}
+                                                                </span>
+                                                              </td>
+                                                            </tr>
+                                                          ))}
+                                                        </tbody>
+                                                      </table>
+                                                    </div>
+                                                  </div>
+                                                )}
+                                                {item.source && (
+                                                  <div>
+                                                    <div className="text-xs font-semibold text-gray-600 mb-1">Source Code:</div>
+                                                    <pre className="text-[10px] bg-gray-100 p-2 rounded max-h-48 overflow-auto whitespace-pre-wrap">
+                                                      {item.source}
+                                                    </pre>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'triggers' ? (
+                              /* Triggers - with selection and expandable details */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Trigger Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Table</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Event</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Status</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullTrigName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedTriggers[fullTrigName] || false;
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedTriggers[fullTrigName] || false}
+                                              onChange={(e) => {
+                                                setSelectedTriggers(prev => ({ ...prev, [fullTrigName]: e.target.checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedTriggers(prev => ({
+                                                  ...prev,
+                                                  [fullTrigName]: !prev[fullTrigName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2 text-gray-600">{item.table || '-'}</td>
+                                          <td className="p-2">
+                                            <span className="px-1.5 py-0.5 bg-yellow-50 rounded text-[10px]">
+                                              {item.event || '-'}
+                                            </span>
+                                          </td>
+                                          <td className="p-2">
+                                            <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                              item.status === 'ENABLED' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                                            }`}>
+                                              {item.status || '-'}
+                                            </span>
+                                          </td>
+                                          <td className="p-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => setExpandedTriggers(prev => ({
+                                                ...prev,
+                                                [fullTrigName]: !prev[fullTrigName]
+                                              }))}
+                                              className="text-xs text-blue-600 hover:text-blue-800"
+                                            >
+                                              {isExpanded ? 'Hide Details' : 'Show Details'}
+                                            </button>
+                                          </td>
+                                        </tr>
+                                        {isExpanded && (
+                                          <tr>
+                                            <td colSpan={6} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                <div className="grid grid-cols-2 gap-4 mb-3">
+                                                  <div>
+                                                    <span className="text-xs font-semibold text-gray-600">Trigger Type:</span>
+                                                    <span className="ml-2 text-xs text-gray-700">{item.trigger_type || '-'}</span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-xs font-semibold text-gray-600">Table:</span>
+                                                    <span className="ml-2 text-xs text-gray-700">{item.table || '-'}</span>
+                                                  </div>
+                                                </div>
+                                                {item.source && (
+                                                  <div>
+                                                    <div className="text-xs font-semibold text-gray-600 mb-1">Trigger Body:</div>
+                                                    <pre className="text-[10px] bg-gray-100 p-2 rounded max-h-48 overflow-auto whitespace-pre-wrap">
+                                                      {item.source}
+                                                    </pre>
+                                                  </div>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'sequences' ? (
+                              /* Sequences - with selection and expandable details */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Select</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Sequence Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Min</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Max</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Increment</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Last Value</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => {
+                                    const fullSeqName = `${schema}.${item.name}`;
+                                    const isExpanded = expandedSequences[fullSeqName] || false;
+                                    
+                                    return (
+                                      <Fragment key={`${schema}-${item.name}-${idx}`}>
+                                        <tr className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                          <td className="p-2">
+                                            <input 
+                                              type="checkbox" 
+                                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                                              checked={selectedSequences[fullSeqName] || false}
+                                              onChange={(e) => {
+                                                setSelectedSequences(prev => ({ ...prev, [fullSeqName]: e.target.checked }));
+                                              }}
+                                            />
+                                          </td>
+                                          <td className="p-2">
+                                            <div className="flex items-center gap-2">
+                                              <button
+                                                type="button"
+                                                onClick={() => setExpandedSequences(prev => ({
+                                                  ...prev,
+                                                  [fullSeqName]: !prev[fullSeqName]
+                                                }))}
+                                                className="text-blue-600 hover:text-blue-800"
+                                              >
+                                                {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                              </button>
+                                              <span className="font-mono font-medium">{item.name.toLowerCase()}</span>
+                                            </div>
+                                          </td>
+                                          <td className="p-2 text-gray-600">{item.min_value || '-'}</td>
+                                          <td className="p-2 text-gray-600">{item.max_value || '-'}</td>
+                                          <td className="p-2 text-gray-600">{item.increment_by || '-'}</td>
+                                          <td className="p-2 text-gray-600 font-mono">{item.last_value || '-'}</td>
+                                        </tr>
+                                        {isExpanded && (
+                                          <tr>
+                                            <td colSpan={6} className="p-0 bg-gray-50">
+                                              <div className="p-3 border-t border-gray-200">
+                                                <div className="grid grid-cols-3 gap-4">
+                                                  <div>
+                                                    <span className="text-xs font-semibold text-gray-600">Cycle:</span>
+                                                    <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] ${
+                                                      item.cycle ? 'bg-yellow-100 text-yellow-700' : 'bg-gray-100 text-gray-600'
+                                                    }`}>
+                                                      {item.cycle ? 'Yes' : 'No'}
+                                                    </span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-xs font-semibold text-gray-600">Order:</span>
+                                                    <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] ${
+                                                      item.order ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-600'
+                                                    }`}>
+                                                      {item.order ? 'Yes' : 'No'}
+                                                    </span>
+                                                  </div>
+                                                  <div>
+                                                    <span className="text-xs font-semibold text-gray-600">Cache Size:</span>
+                                                    <span className="ml-2 text-xs text-gray-700">{item.cache_size || '-'}</span>
+                                                  </div>
+                                                </div>
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        )}
+                                      </Fragment>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            ) : key === 'user_types' ? (
+                              /* User Types - detailed table */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Type Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Type Code</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Attributes</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Methods</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => (
+                                    <tr key={idx} className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                      <td className="p-2 font-mono">{item.name.toLowerCase()}</td>
+                                      <td className="p-2 text-gray-600">{item.typecode || '-'}</td>
+                                      <td className="p-2 text-gray-600">
+                                        {item.attributes && item.attributes.length > 0 ? (
+                                          <div className="flex flex-wrap gap-1">
+                                            {item.attributes.slice(0, 3).map((attr: any, ai: number) => (
+                                              <span key={ai} className="px-1.5 py-0.5 bg-purple-50 rounded text-[10px]">
+                                                {attr.name.toLowerCase()}: {attr.type}
+                                              </span>
                                             ))}
-                                          </tbody>
-                                        </table>
-                                      </div>
-                                    </div>
-                                  </td>
-                                </tr>
-                              )}
-                            </Fragment>
-                          )
-                        })}
-                      </tbody>
-                    </table>
+                                            {item.attributes.length > 3 && (
+                                              <span className="text-gray-400 text-[10px]">+{item.attributes.length - 3} more</span>
+                                            )}
+                                          </div>
+                                        ) : item.attribute_count || '-'}
+                                      </td>
+                                      <td className="p-2 text-gray-600">{item.method_count || '-'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : key === 'indexes' ? (
+                              /* Indexes - detailed table */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Index Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Table</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Columns</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Type</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Unique</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => (
+                                    <tr key={idx} className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                      <td className="p-2 font-mono">{item.name.toLowerCase()}</td>
+                                      <td className="p-2 text-gray-600">{item.table || '-'}</td>
+                                      <td className="p-2 text-gray-600">
+                                        {item.columns && item.columns.length > 0 ? (
+                                          <div className="flex flex-wrap gap-1">
+                                            {item.columns.map((col: any, ci: number) => (
+                                              <span key={ci} className="px-1.5 py-0.5 bg-blue-50 rounded text-[10px]">
+                                                {col.name.toLowerCase()}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        ) : '-'}
+                                      </td>
+                                      <td className="p-2 text-gray-600">{item.index_type || '-'}</td>
+                                      <td className="p-2">
+                                        <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                          item.uniqueness === 'UNIQUE' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                                        }`}>
+                                          {item.uniqueness || '-'}
+                                        </span>
+                                      </td>
+                                      <td className="p-2">
+                                        <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                          item.status === 'VALID' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                                        }`}>
+                                          {item.status || '-'}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : key === 'constraints' ? (
+                              /* Constraints - detailed table */
+                              <table className="w-full text-xs">
+                                <thead className="bg-gray-100 border-b border-gray-300">
+                                  <tr>
+                                    <th className="p-2 text-left font-bold text-gray-700">Constraint Name</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Table</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Type</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Columns</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Ref Table</th>
+                                    <th className="p-2 text-left font-bold text-gray-700">Status</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {objectData.map((item: any, idx: number) => (
+                                    <tr key={idx} className="border-b border-gray-200 hover:bg-blue-50 transition-colors">
+                                      <td className="p-2 font-mono">{item.name.toLowerCase()}</td>
+                                      <td className="p-2 text-gray-600">{item.table || '-'}</td>
+                                      <td className="p-2">
+                                        <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                          item.type === 'P' ? 'bg-blue-100 text-blue-700' :
+                                          item.type === 'R' ? 'bg-green-100 text-green-700' :
+                                          item.type === 'U' ? 'bg-purple-100 text-purple-700' :
+                                          'bg-gray-100 text-gray-600'
+                                        }`}>
+                                          {item.type === 'P' ? 'PRIMARY KEY' :
+                                           item.type === 'R' ? 'FOREIGN KEY' :
+                                           item.type === 'U' ? 'UNIQUE' :
+                                           item.type === 'C' ? 'CHECK' :
+                                           item.type || '-'}
+                                        </span>
+                                      </td>
+                                      <td className="p-2 text-gray-600">
+                                        {item.columns && item.columns.length > 0 ? (
+                                          <div className="flex flex-wrap gap-1">
+                                            {item.columns.map((col: any, ci: number) => (
+                                              <span key={ci} className="px-1.5 py-0.5 bg-gray-100 rounded text-[10px]">
+                                                {col.name.toLowerCase()}
+                                              </span>
+                                            ))}
+                                          </div>
+                                        ) : '-'}
+                                      </td>
+                                      <td className="p-2 text-gray-600">{item.referenced_table || '-'}</td>
+                                      <td className="p-2">
+                                        <span className={`px-1.5 py-0.5 rounded text-[10px] ${
+                                          item.status === 'ENABLED' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-600'
+                                        }`}>
+                                          {item.status || '-'}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            ) : (
+                              /* Other object types - simple list */
+                              <div className="max-h-40 overflow-y-auto">
+                                {objectData.map((item: any, idx: number) => (
+                                  <div
+                                    key={idx}
+                                    className="px-8 py-1.5 text-xs text-gray-600 hover:bg-gray-100 flex items-center gap-2"
+                                  >
+                                    <Icon size={10} className="text-gray-400" />
+                                    <span className="font-mono">{item.name}</span>
+                                    {item.table && <span className="text-gray-400 text-[10px]">on {item.table}</span>}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
@@ -2119,6 +3187,7 @@ export default function Analyze({ connections, onAnalysisComplete, onAnalysisRes
                       </div>
                     </div>
                   )}
+                  
                   
                   {/* Storage Information on Selected Objects for Source */}
                   {sourceDetails.storage_info && (Object.keys(selectedTables).some(key => selectedTables[key]) || Object.values(selectedColumns).some(cols => Object.values(cols).some(Boolean))) && (

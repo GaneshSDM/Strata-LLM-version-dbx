@@ -91,7 +91,8 @@ async def init_db():
                     selected_tables TEXT,
                     selected_columns TEXT,
                     column_renames TEXT,
-                    datatype_overrides TEXT
+                    datatype_overrides TEXT,
+                    selected_db_objects TEXT
                 )
             """)
             try:
@@ -104,6 +105,10 @@ async def init_db():
                 pass
             try:
                 await conn.execute("ALTER TABLE active_session ADD COLUMN IF NOT EXISTS datatype_overrides TEXT")
+            except Exception:
+                pass
+            try:
+                await conn.execute("ALTER TABLE active_session ADD COLUMN IF NOT EXISTS selected_db_objects TEXT")
             except Exception:
                 pass
     else:
@@ -170,6 +175,7 @@ async def init_db():
                     selected_columns TEXT,
                     column_renames TEXT,
                     datatype_overrides TEXT,
+                    selected_db_objects TEXT,
                     FOREIGN KEY (source_id) REFERENCES connections(id),
                     FOREIGN KEY (target_id) REFERENCES connections(id),
                     FOREIGN KEY (run_id) REFERENCES runs(id)
@@ -212,6 +218,12 @@ async def init_db():
             if "datatype_overrides" not in session_columns:
                 try:
                     await db.execute("ALTER TABLE active_session ADD COLUMN datatype_overrides TEXT")
+                except Exception:
+                    pass
+            
+            if "selected_db_objects" not in session_columns:
+                try:
+                    await db.execute("ALTER TABLE active_session ADD COLUMN selected_db_objects TEXT")
                 except Exception:
                     pass
             
@@ -345,6 +357,11 @@ class SessionModel:
                         result['datatype_overrides'] = json.loads(result['datatype_overrides'])
                     except:
                         result['datatype_overrides'] = {}
+                if result and result.get('selected_db_objects'):
+                    try:
+                        result['selected_db_objects'] = json.loads(result['selected_db_objects'])
+                    except:
+                        result['selected_db_objects'] = []
                 return result
         else:
             async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -373,6 +390,11 @@ class SessionModel:
                             result['datatype_overrides'] = json.loads(result['datatype_overrides'])
                         except:
                             result['datatype_overrides'] = {}
+                    if result and result.get('selected_db_objects'):
+                        try:
+                            result['selected_db_objects'] = json.loads(result['selected_db_objects'])
+                        except:
+                            result['selected_db_objects'] = []
                     return result
     
     @staticmethod
@@ -511,6 +533,67 @@ class SessionModel:
                         (column_renames_json,)
                     )
                 await db.commit()
+
+    @staticmethod
+    async def set_selected_db_objects(selected_db_objects: list):
+        """Update only the selected_db_objects field in the active session"""
+        selected_db_objects_json = json.dumps(selected_db_objects) if selected_db_objects else None
+
+        if USE_POSTGRES:
+            pool = await get_pg_pool()
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT id FROM active_session WHERE id = 1")
+                if row:
+                    await conn.execute(
+                        "UPDATE active_session SET selected_db_objects = $1 WHERE id = 1",
+                        selected_db_objects_json
+                    )
+                else:
+                    await conn.execute(
+                        "INSERT INTO active_session (id, selected_db_objects) VALUES (1, $1)",
+                        selected_db_objects_json
+                    )
+        else:
+            async with aiosqlite.connect(DATABASE_PATH) as db:
+                async with db.execute("SELECT id FROM active_session WHERE id = 1") as cursor:
+                    row = await cursor.fetchone()
+
+                if row:
+                    await db.execute(
+                        "UPDATE active_session SET selected_db_objects = ? WHERE id = 1",
+                        (selected_db_objects_json,)
+                    )
+                else:
+                    await db.execute(
+                        "INSERT INTO active_session (id, selected_db_objects) VALUES (1, ?)",
+                        (selected_db_objects_json,)
+                    )
+                await db.commit()
+
+    @staticmethod
+    async def get_selected_db_objects():
+        """Retrieve only the selected_db_objects field from the active session"""
+        if USE_POSTGRES:
+            pool = await get_pg_pool()
+            async with pool.acquire() as conn:
+                row = await conn.fetchrow("SELECT selected_db_objects FROM active_session WHERE id = 1")
+                if row and row['selected_db_objects']:
+                    try:
+                        return json.loads(row['selected_db_objects'])
+                    except:
+                        return []
+                return []
+        else:
+            async with aiosqlite.connect(DATABASE_PATH) as db:
+                db.row_factory = aiosqlite.Row
+                async with db.execute("SELECT selected_db_objects FROM active_session WHERE id = 1") as cursor:
+                    row = await cursor.fetchone()
+                    if row and row['selected_db_objects']:
+                        try:
+                            return json.loads(row['selected_db_objects'])
+                        except:
+                            return []
+                    return []
 
     @staticmethod
     async def get_column_renames():

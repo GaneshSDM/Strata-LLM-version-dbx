@@ -844,6 +844,7 @@ async def get_database_details(request: Request):
             "constraints": details.get("constraints", []),
             "views": details.get("views", []),
             "procedures": details.get("procedures", []),
+            "functions": details.get("functions", []),
             "indexes": details.get("indexes", []),
             "triggers": details.get("triggers", []),
             "sequences": details.get("sequences", []),
@@ -965,6 +966,41 @@ async def set_selected_columns(req: dict):
         selected_columns = req.get("selectedColumns", {})
         await SessionModel.set_selected_columns(selected_columns)
         return {"ok": True, "message": "Selected columns updated"}
+    except Exception as e:
+        return {"ok": False, "message": str(e)}
+
+@app.post("/api/session/set-selected-db-objects")
+async def set_selected_db_objects(req: dict, request: Request):
+    try:
+        selected_db_objects = req.get("selectedDbObjects", [])
+        print(f"[SESSION] set_selected_db_objects received: {selected_db_objects}")
+        await SessionModel.set_selected_db_objects(selected_db_objects)
+        # Verify it was saved
+        saved = await SessionModel.get_selected_db_objects()
+        print(f"[SESSION] set_selected_db_objects saved and verified: {saved}")
+        run_id = None
+        try:
+            session = await SessionModel.get_session()
+            run_id = session.get("run_id") if session else None
+        except Exception:
+            run_id = None
+        session_id = _get_request_session_id(request)
+        if run_id is None and session_id:
+            run_id = session_run_map.get(session_id)
+        if selected_db_objects:
+            _log_event(
+                "SELECTION",
+                f"Selected {len(selected_db_objects)} database object types: {', '.join(selected_db_objects)}",
+                run_id=run_id,
+                session_id=session_id
+            )
+        # Reset extraction state when selected objects change
+        global extraction_state
+        extraction_state["running"] = False
+        extraction_state["percent"] = 0
+        extraction_state["done"] = False
+        extraction_state["results"] = None
+        return {"ok": True, "message": "Selected database objects updated"}
     except Exception as e:
         return {"ok": False, "message": str(e)}
 
@@ -1203,6 +1239,22 @@ async def get_selected_columns():
         }
     except Exception as e:
         print(f"[ERROR] Exception in get_selected_columns: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"ok": False, "message": str(e)}
+
+@app.get("/api/session/get-selected-db-objects")
+async def get_selected_db_objects():
+    try:
+        session = await SessionModel.get_session()
+        selected_db_objects = session.get("selected_db_objects", []) if session else []
+        print(f"[SESSION] get_selected_db_objects returning: {selected_db_objects}")
+        return {
+            "ok": True,
+            "selectedDbObjects": selected_db_objects
+        }
+    except Exception as e:
+        print(f"[ERROR] Exception in get_selected_db_objects: {e}")
         import traceback
         traceback.print_exc()
         return {"ok": False, "message": str(e)}
@@ -1982,6 +2034,8 @@ async def run_extraction_task():
         source_creds = decrypt_credentials(source["enc_credentials"])
         source_adapter = get_adapter(source["db_type"], source_creds)
         selected_tables = session.get("selected_tables", []) or []
+        selected_db_objects = session.get("selected_db_objects", []) or []
+        print(f"[EXTRACTION] Session selected_db_objects: {selected_db_objects}")
         def _clean_table_ref(ref: str) -> str:
             text = str(ref or "")
             return text.replace("`", "").replace('"', "").replace("[", "").replace("]", "").strip()
@@ -1989,7 +2043,8 @@ async def run_extraction_task():
         _log_event(
             "EXTRACTION",
             f"Extraction started source={source.get('name')} ({source.get('db_type')}) "
-            f"selected={_summarize_tables(cleaned_selected_tables)}",
+            f"selected={_summarize_tables(cleaned_selected_tables)} "
+            f"object_types={selected_db_objects}",
             run_id=run_id
         )
         
@@ -2016,11 +2071,17 @@ async def run_extraction_task():
         # Hand off to actual extraction work (kept >80% so the UI doesn't look frozen)
         extraction_state["percent"] = 85
         
-        # Pass selected tables to adapter when supported (PostgreSQL/MySQL/Oracle)
+        # Pass selected tables and selected db objects to adapter when supported (PostgreSQL/MySQL/Oracle)
         selection_applied_in_adapter = False
-        if source.get("db_type") in ("PostgreSQL", "MySQL", "Oracle") and cleaned_selected_tables:
+        if source.get("db_type") in ("PostgreSQL", "MySQL", "Oracle"):
             selection_applied_in_adapter = True
-            extraction_result = await source_adapter.extract_objects(selected_tables=cleaned_selected_tables)
+            # Build kwargs for extract_objects - only pass parameters the adapter supports
+            extract_kwargs = {}
+            if cleaned_selected_tables:
+                extract_kwargs['selected_tables'] = cleaned_selected_tables
+            if selected_db_objects:
+                extract_kwargs['selected_db_objects'] = selected_db_objects
+            extraction_result = await source_adapter.extract_objects(**extract_kwargs)
         else:
             extraction_result = await source_adapter.extract_objects()
 
@@ -2042,7 +2103,7 @@ async def run_extraction_task():
             if cleaned_selected_tables and not extraction_result.get("ddl_scripts", {}).get("tables"):
                 if source.get("db_type") in ("MySQL", "PostgreSQL", "Oracle"):
                     print(f"[EXTRACTION] {source.get('db_type')} selected-table extraction returned 0 tables; retrying without filters.")
-                    extraction_result = await source_adapter.extract_objects(selected_tables=None)
+                    extraction_result = await source_adapter.extract_objects(selected_tables=None, selected_db_objects=selected_db_objects if selected_db_objects else None)
                     if isinstance(extraction_result, dict) and extraction_result.get("error"):
                         raise Exception(str(extraction_result.get("error")))
         except Exception:
