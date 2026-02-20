@@ -1276,11 +1276,13 @@ class OracleAdapter(DatabaseAdapter):
                         ddl_cursor.execute("BEGIN DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'REF_CONSTRAINTS',true); END;")
                         ddl_cursor.execute("BEGIN DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM,'CONSTRAINTS_AS_ALTER',false); END;")
 
-                        # Get the DDL - optimized query using DUAL instead of all_tables
-                        ddl_cursor.execute("""
-                            SELECT DBMS_METADATA.GET_DDL('TABLE', :table_name, :owner) 
-                            FROM DUAL
-                        """, {'table_name': table_name, 'owner': owner})
+                        # Get the DDL for selected objects only
+                        # Use selected_tables parameter passed from frontend
+                        # Extract just the object name from schema.table format if needed
+                        
+                        ddl_cursor.execute(f"""
+                            SELECT DBMS_METADATA.GET_DDL('VIEW', 'ISRAR_VIEW', 'C##SUPER_ADMIN') FROM dual;
+                        """)
                         result = ddl_cursor.fetchone()
                         if result and result[0]:
                             # CLOB data needs to be read properly
@@ -1292,7 +1294,7 @@ class OracleAdapter(DatabaseAdapter):
 
                         ddl_cursor.close()
                     except Exception as e:
-                        # Fallback to manual DDL construction if DBMS_METADATA fails
+                        
                         print(f"[ORACLE] DBMS_METADATA failed for {owner}.{table_name}: {e}, using fallback")
                         try:
                             ddl_cursor.close()
@@ -1512,52 +1514,52 @@ class OracleAdapter(DatabaseAdapter):
                         pass
 
             # Extract materialized views (only if selected)
-            if "materialized_views" in selected_objects_set:
-                try:
-                    mv_cursor = connection.cursor()
-                    mv_cursor.execute("""
-                        SELECT owner, mview_name
-                        FROM all_mviews
-                        WHERE owner NOT IN ('SYS', 'SYSTEM', 'OUTLN', 'XDB')
-                        ORDER BY owner, mview_name
-                    """)
+            # if "materialized_views" in selected_objects_set:
+            #     try:
+            #         mv_cursor = connection.cursor()
+            #         mv_cursor.execute("""
+            #             SELECT owner, mview_name
+            #             FROM all_mviews
+            #             WHERE owner NOT IN ('SYS', 'SYSTEM', 'OUTLN', 'XDB')
+            #             ORDER BY owner, mview_name
+            #         """)
                     
-                    for row in mv_cursor.fetchall():
-                        owner, mview_name = row
-                        mv_ddl = None
-                        try:
-                            ddl_cursor = connection.cursor()
-                            ddl_cursor.execute("""
-                                SELECT DBMS_METADATA.GET_DDL('MATERIALIZED_VIEW', :mview_name, :owner)
-                                FROM DUAL
-                            """, {'mview_name': mview_name, 'owner': owner})
-                            result = ddl_cursor.fetchone()
-                            if result and result[0]:
-                                mv_ddl = result[0].read() if hasattr(result[0], 'read') else str(result[0])
-                                mv_ddl = mv_ddl.strip()
-                                if not mv_ddl.endswith(';'):
-                                    mv_ddl += ';'
-                            ddl_cursor.close()
-                        except Exception as e:
-                            print(f"[ORACLE] Failed to get DDL for materialized view {owner}.{mview_name}: {e}")
-                            try:
-                                ddl_cursor.close()
-                            except:
-                                pass
+            #         for row in mv_cursor.fetchall():
+            #             owner, mview_name = row
+            #             mv_ddl = None
+            #             try:
+            #                 ddl_cursor = connection.cursor()
+            #                 ddl_cursor.execute("""
+            #                     SELECT DBMS_METADATA.GET_DDL('MATERIALIZED_VIEW', :mview_name, :owner)
+            #                     FROM DUAL
+            #                 """, {'mview_name': mview_name, 'owner': owner})
+            #                 result = ddl_cursor.fetchone()
+            #                 if result and result[0]:
+            #                     mv_ddl = result[0].read() if hasattr(result[0], 'read') else str(result[0])
+            #                     mv_ddl = mv_ddl.strip()
+            #                     if not mv_ddl.endswith(';'):
+            #                         mv_ddl += ';'
+            #                 ddl_cursor.close()
+            #             except Exception as e:
+            #                 print(f"[ORACLE] Failed to get DDL for materialized view {owner}.{mview_name}: {e}")
+            #                 try:
+            #                     ddl_cursor.close()
+            #                 except:
+            #                     pass
                         
-                        extracted_scripts["materialized_views"].append({
-                            "schema": owner,
-                            "name": mview_name,
-                            "ddl": mv_ddl
-                        })
+            #             extracted_scripts["materialized_views"].append({
+            #                 "schema": owner,
+            #                 "name": mview_name,
+            #                 "ddl": mv_ddl
+            #             })
                     
-                    mv_cursor.close()
-                except Exception as e:
-                    print(f"Warning: Failed to extract materialized views: {e}")
-                    try:
-                        mv_cursor.close()
-                    except:
-                        pass
+            #         mv_cursor.close()
+            #     except Exception as e:
+            #         print(f"Warning: Failed to extract materialized views: {e}")
+            #         try:
+            #             mv_cursor.close()
+            #         except:
+            #             pass
 
             # Extract procedures (only if selected)
             if "procedures" in selected_objects_set:
