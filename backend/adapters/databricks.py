@@ -441,6 +441,28 @@ def _convert_unique_to_column_level(ddl: str) -> tuple[str, list[str]]:
     return cleaned, warnings
 
 
+def _strip_check_and_unique_constraints(ddl: str) -> tuple[str, list[str]]:
+    """
+    Strip CHECK and UNIQUE constraints from DDL.
+    Databricks only supports PK and FK constraints inline in CREATE TABLE.
+
+    Returns:
+        tuple: (cleaned_ddl, list of warning strings describing removed constraints)
+    """
+    warnings: list[str] = []
+
+    # 1. Strip CHECK constraints
+    cleaned, check_constraints = _extract_check_constraints(ddl)
+    for cc in check_constraints:
+        warnings.append(f"CHECK constraint {cc['name']} removed: {cc['condition']}")
+
+    # 2. Convert / strip UNIQUE constraints
+    cleaned, unique_warnings = _convert_unique_to_column_level(cleaned)
+    warnings.extend(unique_warnings)
+
+    return cleaned, warnings
+
+
 class DatabricksAdapter(DatabaseAdapter):
     def __init__(self, credentials: dict):
         super().__init__(credentials)

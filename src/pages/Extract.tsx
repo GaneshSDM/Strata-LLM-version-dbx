@@ -13,6 +13,7 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
   const { wizardResetId } = useWizard()
   const [extracting, setExtracting] = useState(false)
   const [status, setStatus] = useState<any>(null)
+  const [countdown, setCountdown] = useState<number | null>(5)
   const [activeTab, setActiveTab] = useState('overview')
   const [hasReportedCompletion, setHasReportedCompletion] = useState(false)
   const [activeDdl, setActiveDdl] = useState<{ title: string; ddl: string; cacheKey: string } | null>(null)
@@ -30,6 +31,7 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
   const datatypesSignature = useMemo(() => JSON.stringify(datatypeOverrides), [datatypeOverrides])
 
   const startExtraction = async () => {
+    setCountdown(null)
     await ensureSessionId()
     await fetch('/api/extract/start', {
       method: 'POST',
@@ -79,6 +81,7 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
   useEffect(() => {
     setExtracting(false)
     setStatus(null)
+    setCountdown(5)
     setActiveTab('overview')
     setHasReportedCompletion(false)
   }, [wizardResetId])
@@ -97,6 +100,32 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
     }
     loadSession()
   }, [])
+
+  useEffect(() => {
+    // If extraction already started or finished, stop countdown
+    if (extracting || status?.done) {
+      setCountdown(null)
+      return
+    }
+
+    // If countdown reaches 0, start extraction
+    if (countdown === 0) {
+      console.log('Auto-starting extraction')
+      startExtraction()
+      setCountdown(null)
+      return
+    }
+
+    // If countdown is null, don't do anything
+    if (countdown === null) return
+
+    // Decrement countdown every second
+    const timer = setTimeout(() => {
+      setCountdown(prev => (prev !== null ? prev - 1 : null))
+    }, 1000)
+
+    return () => clearTimeout(timer)
+  }, [countdown, extracting, status?.done])
 
   const parseJsonResponse = useCallback(async (res: Response) => {
     const text = await res.text()
@@ -384,39 +413,47 @@ export default function Extract({ onExtractionComplete }: ExtractProps) {
       </div>
 
       <div className="bg-white rounded-lg shadow p-6 mb-6 border-t-4 border-[#ec6225]">
-        <div className="flex gap-3 items-center flex-wrap">
-          <button
-            onClick={startExtraction}
-            disabled={extracting}
-            className="btn-primary shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {extracting ? 'Extracting...' : status?.done ? 'Re-run Extraction' : 'Start Extraction'}
-          </button>
+        <div className="flex flex-col gap-3">
+          <div className="flex gap-3 items-center flex-wrap">
+            <button
+              onClick={startExtraction}
+              disabled={extracting}
+              className="btn-primary shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {extracting ? 'Extracting...' : status?.done ? 'Re-run Extraction' : 'Start Extraction'}
+            </button>
 
-          {status && status.done && (
-            <>
-              <button
-                onClick={() => exportReport('pdf')}
-                className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
-              >
-                <FileText size={18} />
-                Export PDF
-              </button>
-              <button
-                onClick={() => exportReport('excel')}
-                className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
-              >
-                <FileSpreadsheet size={18} />
-                Export Excel
-              </button>
-              <button
-                onClick={() => exportReport('json')}
-                className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
-              >
-                <FileJson size={18} />
-                Export JSON
-              </button>
-            </>
+            {status && status.done && (
+              <>
+                <button
+                  onClick={() => exportReport('pdf')}
+                  className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
+                >
+                  <FileText size={18} />
+                  Export PDF
+                </button>
+                <button
+                  onClick={() => exportReport('excel')}
+                  className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
+                >
+                  <FileSpreadsheet size={18} />
+                  Export Excel
+                </button>
+                <button
+                  onClick={() => exportReport('json')}
+                  className="btn-export flex items-center gap-2 border-2 border-[#085690] text-[#085690] hover:bg-[#085690] hover:text-white"
+                >
+                  <FileJson size={18} />
+                  Export JSON
+                </button>
+              </>
+            )}
+          </div>
+
+          {countdown !== null && !extracting && !status?.done && (
+            <p className="text-sm text-[#085690] font-medium animate-pulse">
+              Extraction will start automatically in {countdown} seconds...
+            </p>
           )}
         </div>
       </div>

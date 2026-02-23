@@ -28,3 +28,4 @@ artifacts/
 .config/
 strata.db
 backend/strata.db
+backend/.env
