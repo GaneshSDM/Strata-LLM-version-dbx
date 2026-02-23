@@ -34,7 +34,7 @@ print("[AI MODULE] Loading AI module")
 # Databricks serving endpoint support (used as primary translator when configured).
 DATABRICKS_LLM_INVOCATIONS_URL = os.environ.get(
     "DATABRICKS_LLM_INVOCATIONS_URL",
-    "https://dbc-e8fae528-2bde.cloud.databricks.com/serving-endpoints/databricks-meta-llama-3-3-70b-instruct/invocations"
+    "https://dbc-3247cc85-ef1e.cloud.databricks.com/serving-endpoints/databricks-meta-llama-3-3-70b-instruct/invocations"
 )
 
 def _get_databricks_token() -> str | None:
