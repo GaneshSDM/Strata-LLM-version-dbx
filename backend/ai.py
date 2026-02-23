@@ -34,7 +34,7 @@ print("[AI MODULE] Loading AI module")
 # Databricks serving endpoint support (used as primary translator when configured).
 DATABRICKS_LLM_INVOCATIONS_URL = os.environ.get(
     "DATABRICKS_LLM_INVOCATIONS_URL",
-    "https://dbc-e8fae528-2bde.cloud.databricks.com/serving-endpoints/databricks-meta-llama-3-3-70b-instruct/invocations"
+    "https://dbc-3247cc85-ef1e.cloud.databricks.com/serving-endpoints/databricks-meta-llama-3-3-70b-instruct/invocations"
 )
 
 def _get_databricks_token() -> str | None:
@@ -238,7 +238,7 @@ async def translate_schema(source_dialect: str, target_dialect: str, input_ddl_j
         system_prompt = """You are a database migration expert specializing in Oracle to Databricks SQL conversion.
 TASK
 Convert Oracle SQL / Oracle DDL into Databricks-compatible Databricks SQL (DBR 14.x+).
-
+ 
 CRITICAL OUTPUT RULES
 - Return Databricks SQL only inside `target_sql`.
 - Every statement MUST end with a semicolon.
@@ -247,7 +247,7 @@ CRITICAL OUTPUT RULES
 - Return ONLY raw, runnable Databricks SQL code in target_sql.
 - Keep column names EXACTLY as in source (case-sensitive)
 - Remove Oracle-specific syntax: ENABLE, USING INDEX, USING INDEX ENABLE, PCTFREE, NOCOMPRESS, TABLESPACE, SEGMENT CREATION DEFERRED, STORAGE, PARTITION
-
+ 
 COLUMN NAME QUOTING RULE (STRICT)
  
 - Column names MUST NOT be wrapped in single quotes.
@@ -265,7 +265,7 @@ Incorrect:
     `EMP_ID`
  
 If the source contains quoted column names, remove the quotes
-
+ 
 HARD NORMALIZATION (MANDATORY):
 - The keywords ENABLE, DISABLE, and USING INDEX are FORBIDDEN in output.
 - If PRIMARY KEY appears, it must be emitted WITHOUT USING INDEX or ENABLE.
@@ -376,16 +376,16 @@ GENERAL QUALITY
 - Maintain original logic, formatting, and comments from source.
 - Ensure 100% compatibility with Databricks SQL engine on DBR 14.x or newer.
 - Keep comments concise and in proper SQL syntax.
-
+ 
 CORRECT OUTPUT EXAMPLE:
 CREATE TABLE SAMPLE_CONSTRAINTS (EMP_ID DECIMAL(10), EMP_EMAIL VARCHAR(150)) USING DELTA;
 ALTER TABLE SAMPLE_CONSTRAINTS ADD CONSTRAINT ch_email CHECK (EMP_EMAIL);
-
+ 
 WRONG OUTPUT EXAMPLE:
 CREATE TABLE `SAMPLE_CONSTRAINTS` (`EMP_ID` DECIMAL(10), `EMP_EMAIL` VARCHAR(150), UNIQUE (`EMP_EMAIL`)) USING DELTA;"""
     else:
         system_prompt = f"""You are an expert database migration engine. Convert DDL from {source_dialect} to {target_dialect}.
-
+ 
 CRITICAL RULES:
 1. PRESERVE ALL COLUMNS - Do not drop or omit any columns from the source schema
 2. Convert data types accurately:
@@ -403,20 +403,7 @@ CRITICAL RULES:
    - UNIQUE constraints MUST be completely removed from output (do not create any ALTER TABLE statements for UNIQUE constraints) as Databricks Delta tables do not enforce them
    - Remove Oracle-specific syntax: ENABLE, USING INDEX, USING INDEX ENABLE
    - For Databricks: Use backticks for identifiers, add USING DELTA
-5. Preserve all constraints, indexes, and relationships
-
-Output strictly valid JSON:
-{{
-  "objects": [
-    {{
-      "name": "TableName",
-      "kind": "table",
-      "target_sql": "CREATE TABLE `TableName` (col1 TYPE, col2 TYPE, ...) USING DELTA;",
-      "notes": ["conversion notes"]
-    }}
-  ],
-  "warnings": []
-}}"""
+5. Preserve all constraints, indexes, and relationships"""
     
     # Databricks serving endpoint (applies across all source dialects).
     try:
