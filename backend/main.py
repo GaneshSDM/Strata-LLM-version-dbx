@@ -2096,25 +2096,40 @@ async def run_extraction_task():
 
         # Use analysis counts if available, otherwise fallback to DDL script counts
         ddl_scripts = extraction_result.get("ddl_scripts", {})
-        extraction_summary.update({
-            "user_types": len(analysis_results.get("user_types", [])) or len(ddl_scripts.get("user_types", [])),
-            "sequences": len(analysis_results.get("sequences", [])) or len(ddl_scripts.get("sequences", [])),
-            "tables": len(analysis_results.get("tables", [])) or len(ddl_scripts.get("tables", [])),
-            "indexes": len(analysis_results.get("indexes", [])) or len(ddl_scripts.get("indexes", [])),
-            "views": len(analysis_results.get("views", [])) or len(ddl_scripts.get("views", [])),
-            "materialized_views": len(analysis_results.get("materialized_views", [])) or len(ddl_scripts.get("materialized_views", [])),
-            "triggers": len(analysis_results.get("triggers", [])) or len(ddl_scripts.get("triggers", [])),
-            "procedures": len(analysis_results.get("procedures", [])) or len(ddl_scripts.get("procedures", [])),
-            "functions": len(analysis_results.get("functions", [])) or len(ddl_scripts.get("functions", [])),
-            "constraints": len(analysis_results.get("constraints", [])) or len(ddl_scripts.get("constraints", [])),
-            "grants": len(analysis_results.get("grants", [])) or len(ddl_scripts.get("grants", [])),
-            "validation_scripts": len(ddl_scripts.get("validation_scripts", []))
-        })
+        # extraction_summary.update({
+        #     "user_types": len(analysis_results.get("user_types", [])) or len(ddl_scripts.get("user_types", [])),
+        #     "sequences": len(analysis_results.get("sequences", [])) or len(ddl_scripts.get("sequences", [])),
+        #     "tables": len(analysis_results.get("tables", [])) or len(ddl_scripts.get("tables", [])),
+        #     "indexes": len(analysis_results.get("indexes", [])) or len(ddl_scripts.get("indexes", [])),
+        #     "views": len(analysis_results.get("views", [])) or len(ddl_scripts.get("views", [])),
+        #     "materialized_views": len(analysis_results.get("materialized_views", [])) or len(ddl_scripts.get("materialized_views", [])),
+        #     "triggers": len(analysis_results.get("triggers", [])) or len(ddl_scripts.get("triggers", [])),
+        #     "procedures": len(analysis_results.get("procedures", [])) or len(ddl_scripts.get("procedures", [])),
+        #     "functions": len(analysis_results.get("functions", [])) or len(ddl_scripts.get("functions", [])),
+        #     "constraints": len(analysis_results.get("constraints", [])) or len(ddl_scripts.get("constraints", [])),
+        #     "grants": len(analysis_results.get("grants", [])) or len(ddl_scripts.get("grants", [])),
+        #     "validation_scripts": len(ddl_scripts.get("validation_scripts", []))
+        # })
+        extraction_summary = {
+                "user_types": len(ddl_scripts.get("user_types", [])),
+                "sequences": len(ddl_scripts.get("sequences", [])),
+                "tables": len(ddl_scripts.get("tables", [])),
+                "constraints": len(ddl_scripts.get("constraints", [])),
+                "indexes": len(ddl_scripts.get("indexes", [])),
+                "views": len(ddl_scripts.get("views", [])),
+                "materialized_views": len(ddl_scripts.get("materialized_views", [])),
+                "triggers": len(ddl_scripts.get("triggers", [])),
+                "procedures": len(ddl_scripts.get("procedures", [])),
+                "functions": len(ddl_scripts.get("functions", [])),
+                "grants": len(ddl_scripts.get("grants", [])),
+                "validation_scripts": len(ddl_scripts.get("validation_scripts", []))
+            }
 
         print(f"[EXTRACTION] Final extraction_summary constraints: {extraction_summary.get('constraints')}")
 
         extraction_result["extraction_summary"] = extraction_summary
-        extraction_result["object_count"] = sum(extraction_summary.values())
+        # extraction_result["object_count"] = sum(extraction_summary.values())
+        extraction_result["object_count"] = extraction_summary.get("tables", 0)
 
         # Final progress (85-100%)
         extraction_state["percent"] = 95

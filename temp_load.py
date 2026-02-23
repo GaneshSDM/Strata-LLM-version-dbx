@@ -7,4 +7,4 @@ spec = importlib.util.spec_from_file_location('backend_ai', os.path.join(ROOT, "
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 print('Loaded module. URL:', os.getenv("DATABRICKS_LLM_INVOCATIONS_URL"))
-print('Token present?', bool(os.getenv("DATABRICKS_LLM_TOKEN")))
+print('Token present?', bool(os.getenv("DATABRICKS_LLM_TOKEN") or os.getenv("DATABRICKS_LLM_TOKEN_ENC")))
