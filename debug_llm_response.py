@@ -2,10 +2,17 @@
 import json
 import requests
 import os
+import sys
 from dotenv import load_dotenv
+from cryptography.fernet import Fernet
 
 # Load environment
 load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
+load_dotenv(os.path.join(os.path.dirname(__file__), 'backend', '.env'))
+
+# Add backend to path for encryption module
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'backend'))
+from encryption import get_fernet_key
 
 # Updated extraction function
 def _extract_llm_content(result_json: dict) -> str:
@@ -72,10 +79,20 @@ print("\n" + "=" * 60)
 print("Now testing actual Databricks API call...")
 
 url = os.environ.get("DATABRICKS_LLM_INVOCATIONS_URL")
+
+# Try plaintext first, then decrypt encrypted token
 token = os.environ.get("DATABRICKS_LLM_TOKEN")
+if not token:
+    enc = os.environ.get("DATABRICKS_LLM_TOKEN_ENC")
+    if enc:
+        try:
+            f = Fernet(get_fernet_key())
+            token = f.decrypt(enc.encode()).decode()
+        except Exception as e:
+            print(f"ERROR: Failed to decrypt DATABRICKS_LLM_TOKEN_ENC: {e}")
 
 if not url or not token:
-    print("ERROR: DATABRICKS_LLM_INVOCATIONS_URL or DATABRICKS_LLM_TOKEN not set")
+    print("ERROR: DATABRICKS_LLM_INVOCATIONS_URL or DATABRICKS_LLM_TOKEN not set/decryptable")
     exit(1)
 
 headers = {
